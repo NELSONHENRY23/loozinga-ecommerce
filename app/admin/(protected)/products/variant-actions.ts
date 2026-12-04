@@ -1,7 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { eq, and, sql } from 'drizzle-orm';
+import { eq, and, sql, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { db } from '@/app/db';
@@ -11,6 +11,7 @@ import {
   productVariantSizes,
   productImages,
   orderItems,
+  productInventory,
 } from '@/app/db/schema';
 
 import { requireAdmin } from '@/utils/superbase/require-admin';
@@ -50,50 +51,113 @@ export async function addProductVariant(input: z.infer<typeof variantSchema>) {
   const { productId, color } = parsed.data;
 
   try {
-    // Verify the product exists.
-    const [product] = await db
-      .select({ id: products.id })
-      .from(products)
-      .where(eq(products.id, productId))
-      .limit(1);
+    const result = await db.transaction(async (tx) => {
+      // Verify and lock the product
+      const [product] = await tx
+        .select({ id: products.id })
+        .from(products)
+        .where(eq(products.id, productId))
+        .for('update');
 
-    if (!product) {
+      if (!product) {
+        return {
+          success: false,
+          message: 'Product not found.',
+        };
+      }
+
+      // Prevent duplicate colors (case-insensitive) for the same product
+
+      const [existing] = await tx
+        .select({ id: productVariants.id })
+        .from(productVariants)
+        .where(
+          and(
+            eq(productVariants.productId, productId),
+            sql`lower(${productVariants.color}) = lower(${color})`,
+          ),
+        )
+        .limit(1);
+
+      if (existing) {
+        return {
+          success: false,
+          message: 'This color already exists.',
+        };
+      }
+
+      // Find standalone product inventory
+      const [standaloneInventory] = await tx
+        .select({
+          id: productInventory.id,
+          stockQuantity: productInventory.stockQuantity,
+        })
+        .from(productInventory)
+        .where(
+          and(
+            eq(productInventory.productId, productId),
+            isNull(productInventory.variantId),
+            isNull(productInventory.variantSizeId),
+          ),
+        )
+        .for('update');
+
+      // Protect existing standalone stock
+      if (standaloneInventory && standaloneInventory.stockQuantity > 0) {
+        return {
+          success: false,
+          message:
+            'This product has available standalone stock. Set its stock to zero before adding a color.',
+        };
+      }
+
+      // Create the color variant
+
+      const [variant] = await tx
+        .insert(productVariants)
+        .values({
+          productId,
+          color,
+        })
+        .returning({
+          id: productVariants.id,
+        });
+
+      if (!variant) {
+        throw new Error('Could not create color variant.');
+      }
+
+      // Remove obsolete standalone inventory
+      if (standaloneInventory) {
+        await tx
+          .delete(productInventory)
+          .where(eq(productInventory.id, standaloneInventory.id));
+      }
+
+      // Create inventory for the new color
+      await tx.insert(productInventory).values({
+        productId,
+        variantId: variant.id,
+        sku: `VAR-${variant.id.replace(/-/g, '').toUpperCase()}`,
+        stockQuantity: 0,
+        lowStockThreshold: 5,
+      });
+
       return {
-        success: false,
-        message: 'Product not found.',
+        success: true,
+        message: 'Color added successfully.',
       };
-    }
-
-    // Prevent Red and red being added separately.
-    const [existing] = await db
-      .select({ id: productVariants.id })
-      .from(productVariants)
-      .where(
-        and(
-          eq(productVariants.productId, productId),
-          sql`lower(${productVariants.color}) = lower(${color})`,
-        ),
-      )
-      .limit(1);
-
-    if (existing) {
-      return {
-        success: false,
-        message: 'This color already exists.',
-      };
-    }
-
-    await db.insert(productVariants).values({
-      productId,
-      color,
     });
 
-    revalidatePath(`/admin/products/${productId}/variants`);
+    if (result.success) {
+      revalidatePath(`/admin/products/${productId}/variants`);
+      revalidatePath('/admin/products');
+      revalidatePath('/admin/inventory');
+      revalidatePath(`/products/${productId}`);
+      revalidatePath('/shop');
+    }
 
-    return {
-      success: true,
-      message: 'Color added successfully.',
-    };
+    return result;
   } catch (error) {
     console.error('Add product variant error:', error);
 
@@ -297,7 +361,7 @@ export async function deleteProductVariant(
       };
     });
 
-    if(result.success){
+    if (result.success) {
       revalidatePath(`/admin/products/${productId}/variants`);
       revalidatePath('/admin/products');
       revalidatePath(`/products/${productId}`);

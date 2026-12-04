@@ -5,44 +5,26 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 
 import { db } from '@/app/db';
-import { products, productImages } from '@/app/db/schema';
+import { products, productImages, productInventory } from '@/app/db/schema';
 import { cloudinary } from '@/utils/cloudinary';
 import { requireAdmin } from '@/utils/superbase/require-admin';
 
 const productSchema = z.object({
-  name: z
-    .string()
-    .trim()
-    .min(1, 'Product name is required')
-    .max(255),
+  name: z.string().trim().min(1, 'Product name is required').max(255),
 
-  description: z
-    .string()
-    .trim()
-    .min(1, 'Description is required'),
+  description: z.string().trim().min(1, 'Description is required'),
 
-  price: z
-    .number()
-    .positive('Price must be greater than 0'),
+  price: z.number().positive('Price must be greater than 0'),
 
-  offer: z
-    .number()
-    .int()
-    .min(0)
-    .max(100),
+  offer: z.number().int().min(0).max(100),
 
-  categoryId: z
-    .number()
-    .int()
-    .positive(),
+  categoryId: z.number().int().positive(),
 });
 const updateProductSchema = productSchema;
 
 const createProductSchema = productSchema;
 
-export type UpdateProductInput = z.infer<
-  typeof updateProductSchema
->;
+export type UpdateProductInput = z.infer<typeof updateProductSchema>;
 
 export type CreateProductInput = z.infer<typeof createProductSchema>;
 
@@ -75,41 +57,52 @@ export async function createProduct(
   input: CreateProductInput,
 ): Promise<CreateProductResult> {
   // verify administrator before performing any database work
-      await requireAdmin();
-  
+  await requireAdmin();
+
+  // Validate product information
   const parsed = createProductSchema.safeParse(input);
 
   if (!parsed.success) {
     return {
       success: false,
-      message:
-        parsed.error.issues[0]?.message ??
-        'Invalid product data',
+      message: parsed.error.issues[0]?.message ?? 'Invalid product data',
     };
   }
 
   try {
-    const [newProduct] = await db
-      .insert(products)
-      .values({
-        name: parsed.data.name,
-        description: parsed.data.description,
-        price: parsed.data.price,
-        offer: parsed.data.offer,
-        categoryId: parsed.data.categoryId,
-      })
-      .returning({
-        id: products.id,
+    const newProduct = await db.transaction(async (tx) => {
+      // Create the product
+      const [product] = await tx
+        .insert(products)
+        .values({
+          name: parsed.data.name,
+          description: parsed.data.description,
+          price: parsed.data.price,
+          offer: parsed.data.offer,
+          categoryId: parsed.data.categoryId,
+        })
+        .returning({
+          id: products.id,
+        });
+
+      // Verify that the product was created
+      if (!product) {
+        throw new Error('Could not create product.');
+      }
+
+      // Create its inventory record
+      await tx.insert(productInventory).values({
+        productId: product.id,
+        sku: `PRD-${product.id.replace(/-/g, '').toUpperCase()}`,
+        stockQuantity: 0,
+        lowStockThreshold: 5,
       });
 
-    if (!newProduct) {
-      return {
-        success: false,
-        message: 'Could not create product.',
-      };
-    }
-
+      // Return the created product
+      return product;
+    });
     revalidatePath('/admin/products');
+    revalidatePath('/admin/inventory');
 
     return {
       success: true,
@@ -133,8 +126,8 @@ export async function updateProduct(
   input: UpdateProductInput,
 ): Promise<UpdateProductResult> {
   // verify administrator before performing any database work
-      await requireAdmin();
-  
+  await requireAdmin();
+
   const productIdSchema = z.string().uuid();
 
   const parsedId = productIdSchema.safeParse(productId);
@@ -151,9 +144,7 @@ export async function updateProduct(
   if (!parsed.success) {
     return {
       success: false,
-      message:
-        parsed.error.issues[0]?.message ??
-        'Invalid product data',
+      message: parsed.error.issues[0]?.message ?? 'Invalid product data',
     };
   }
 
@@ -181,6 +172,7 @@ export async function updateProduct(
     }
 
     revalidatePath('/admin/products');
+    revalidatePath('/admin/inventory');
     revalidatePath(`/admin/products/${productId}/edit`);
     revalidatePath(`/admin/products/${productId}/images`);
     revalidatePath(`/products/${parsedId.data}`);
@@ -202,8 +194,8 @@ export async function updateProduct(
 
 export async function deleteProduct(productId: string) {
   // verify administrator before performing any database work
-      await requireAdmin();
-  
+  await requireAdmin();
+
   const parsed = z.uuid().safeParse(productId);
 
   if (!parsed.success) {
@@ -236,9 +228,7 @@ export async function deleteProduct(productId: string) {
         publicIds: images
           .map((image) => image.publicId)
           .filter((id): id is string => id !== null),
-        missingIds: images.filter(
-          (image) => image.publicId === null,
-        ).length,
+        missingIds: images.filter((image) => image.publicId === null).length,
       };
     });
 
@@ -252,20 +242,12 @@ export async function deleteProduct(productId: string) {
     // Delete associated Cloudinary assets after DB succeeds.
     const cleanup = await Promise.allSettled(
       result.publicIds.map(async (publicId) => {
-        const response = await cloudinary.uploader.destroy(
-          publicId,
-          {
-            invalidate: true,
-          },
-        );
+        const response = await cloudinary.uploader.destroy(publicId, {
+          invalidate: true,
+        });
 
-        if (
-          response.result !== 'ok' &&
-          response.result !== 'not found'
-        ) {
-          throw new Error(
-            `Could not delete Cloudinary asset: ${publicId}`,
-          );
+        if (response.result !== 'ok' && response.result !== 'not found') {
+          throw new Error(`Could not delete Cloudinary asset: ${publicId}`);
         }
       }),
     );

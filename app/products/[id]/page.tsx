@@ -11,6 +11,7 @@ import {
   products,
   productVariants,
   productVariantSizes,
+  productInventory
 } from "@/app/db/schema";
 
 import ProductVariantSelector from "@/components/storefront/ProductVariantSelector";
@@ -140,6 +141,23 @@ export default async function ProductDetailsPage({
       .orderBy(asc(productVariantSizes.size))
       : [];
       
+      // Fetch inventory for the current product.
+      const inventory = await db
+        .select({
+          variantId: productInventory.variantId,
+          variantSizeId: productInventory.variantSizeId,
+          size: productVariantSizes.size,
+          stockQuantity: productInventory.stockQuantity,
+        })
+        .from(productInventory)
+        .leftJoin(
+          productVariantSizes,
+          eq(
+            productInventory.variantSizeId,
+            productVariantSizes.id,
+          ),
+        )
+        .where(eq(productInventory.productId, id));
 
   // Fetch all images once, including their variant associations.
   const productImageResults = await db
@@ -242,6 +260,7 @@ export default async function ProductDetailsPage({
               variants={variantsWithImages}
               legacyImages={legacyImages}
               initialColor={initialColor}
+              inventory={inventory}
             />
     
             {/* Description and details below the gallery */}

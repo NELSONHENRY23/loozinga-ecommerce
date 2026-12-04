@@ -19,6 +19,13 @@ type Variant = {
   sizes: string[];
 };
 
+type StorefrontInventory = {
+  variantId: string | null;
+  variantSizeId: string | null;
+  size: string | null;
+  stockQuantity: number;
+};
+
 type GalleryImage = {
   id: string;
   secureUrl: string;
@@ -35,6 +42,7 @@ type Props = {
   variants: Variant[];
   legacyImages: GalleryImage[];
   initialColor?: string;
+  inventory: StorefrontInventory[];
 };
 
 export default function ProductVariantSelector({

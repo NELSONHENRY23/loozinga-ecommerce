@@ -1,7 +1,7 @@
 import { and, count, desc, eq } from 'drizzle-orm';
 import Image from 'next/image';
 import Link from 'next/link';
-import { Images, Pencil, Ruler } from 'lucide-react';
+import { Images, Pencil, Ruler, Package } from 'lucide-react';
 
 import { db } from '@/app/db';
 import { categories, productImages, products } from '@/app/db/schema';
@@ -131,7 +131,9 @@ export default async function ProductsPage({
 
                 <th className="px-5 py-4">Images</th>
 
-                <th className='px-5 py-4'>Variants</th>
+                <th className="px-5 py-4">Variants</th>
+
+                <th className="px-5 py-4">Inventory</th>
 
                 <th className="px-5 py-4">Edit</th>
 
@@ -215,6 +217,16 @@ export default async function ProductsPage({
                       >
                         <Ruler size={16} />
                         Manage Colors & Sizes
+                      </Link>
+                    </td>
+
+                    <td className="px-5 py-4">
+                      <Link
+                        href={`/admin/inventory/product/${product.id}`}
+                        className="inline-flex w-fit items-center gap-2 whitespace-nowrap rounded bg-[#26c281] px-3 py-2 text-xs font-medium text-white transition hover:bg-[#20a66e]"
+                      >
+                        <Package size={16} />
+                        Manage Stock
                       </Link>
                     </td>
 

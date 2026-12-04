@@ -1,7 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { eq, and, sql, isNull } from 'drizzle-orm';
+import { eq, and, sql, isNull, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { db } from '@/app/db';
@@ -39,7 +39,7 @@ const variantSizesSchema = z.object({
 type VariantActionResult = {
   success: boolean;
   message: string;
-}
+};
 
 export async function addProductVariant(input: z.infer<typeof variantSchema>) {
   await requireAdmin();
@@ -158,6 +158,7 @@ export async function addProductVariant(input: z.infer<typeof variantSchema>) {
       revalidatePath(`/admin/products/${productId}/variants`);
       revalidatePath('/admin/products');
       revalidatePath('/admin/inventory');
+      revalidatePath(`/admin/inventory/product/${productId}`);
       revalidatePath(`/products/${productId}`);
       revalidatePath('/shop');
     }
@@ -239,6 +240,8 @@ export async function updateProductVariant(
         ),
       );
 
+    revalidatePath('/admin/inventory');
+    revalidatePath(`/admin/inventory/product/${productId}`);
     revalidatePath(`/admin/products/${productId}/variants`);
     revalidatePath(`/admin/products`);
     revalidatePath(`/products/${productId}`);
@@ -324,11 +327,9 @@ export async function deleteProductVariant(
         .for('update');
 
       // Prevent deletion when any size has available stock.
-      const hasStock = inventory.some(
-        (item) => item.stockQuantity > 0,
-      )
+      const hasStock = inventory.some((item) => item.stockQuantity > 0);
 
-      if(hasStock){
+      if (hasStock) {
         return {
           success: false,
           message:
@@ -395,6 +396,7 @@ export async function deleteProductVariant(
 
     if (result.success) {
       revalidatePath('/admin/inventory');
+      revalidatePath(`/admin/inventory/product/${productId}`);
       revalidatePath(`/admin/products/${productId}/variants`);
       revalidatePath('/admin/products');
       revalidatePath(`/products/${productId}`);
@@ -429,7 +431,7 @@ export async function saveProductVariantSizes(
   const { productId, variantId, sizes } = parsed.data;
 
   const normalizedSizes = sizes.map((size) => size.trim());
-  
+
   // Prevent duplicate sizes such as "M" and "m".
   const uniqueSizes = new Set(
     normalizedSizes.map((size) => size.toLowerCase()),
@@ -443,211 +445,222 @@ export async function saveProductVariantSizes(
   }
 
   try {
-    const result = await db.transaction(async (tx): Promise<VariantActionResult> => {
-      // Lock the product
-      const [product] = await tx
-            .select({id: products.id})
-            .from(products)
-            .where(eq(products.id, productId))
-            .for('update');
+    const result = await db.transaction(
+      async (tx): Promise<VariantActionResult> => {
+        // Lock the product
+        const [product] = await tx
+          .select({ id: products.id })
+          .from(products)
+          .where(eq(products.id, productId))
+          .for('update');
 
-            if(!product){
-              return {
-                success: false,
-                message: 'Product not found.',
-              }
-            }
+        if (!product) {
+          return {
+            success: false,
+            message: 'Product not found.',
+          };
+        }
 
-            // Verify that the color belongs to the product
-            const [variant] = await tx
-              .select({ id: productVariants.id })
-              .from(productVariants)
-              .where(
-                and(
-                  eq(productVariants.id, variantId),
-                  eq(productVariants.productId, productId),
-                ),
-              )
-              .limit(1);
-        
-            if (!variant) {
-              return {
-                success: false,
-                message: 'Color variant not found.',
-              };
-            }
+        // Verify that the color belongs to the product
+        const [variant] = await tx
+          .select({ id: productVariants.id })
+          .from(productVariants)
+          .where(
+            and(
+              eq(productVariants.id, variantId),
+              eq(productVariants.productId, productId),
+            ),
+          )
+          .limit(1);
 
-            // Retrieve existing sizes
-            const existingSizes = await tx
-                  .select({
-                    id: productVariantSizes.id,
-                    size: productVariantSizes.size,
-                  })
-                  .from(productVariantSizes)
-                  .where(
-                    eq(productVariantSizes.variantId, variantId)
-                  );
+        if (!variant) {
+          return {
+            success: false,
+            message: 'Color variant not found.',
+          };
+        }
 
-                  // Identify newly added sizes
-                  const sizesToAdd = normalizedSizes.filter(
-                    (size) =>
-                      !existingSizes.some(
-                        (existing) => 
-                          existing.size.toLowerCase() === size.toLowerCase(),
-                      )
-                  );
+        // Retrieve existing sizes
+        const existingSizes = await tx
+          .select({
+            id: productVariantSizes.id,
+            size: productVariantSizes.size,
+          })
+          .from(productVariantSizes)
+          .where(eq(productVariantSizes.variantId, variantId));
 
-                  // Identify removed sizes
-                  const sizesToRemove = existingSizes.filter(
-                    (existing) => 
-                      !normalizedSizes.some(
-                        (size) => 
-                          size.toLowerCase() === existing.size.toLowerCase(),
-                      )
-                  );
+        // Identify newly added sizes
+        const sizesToAdd = normalizedSizes.filter(
+          (size) =>
+            !existingSizes.some(
+              (existing) => existing.size.toLowerCase() === size.toLowerCase(),
+            ),
+        );
 
-                  // Lock the inventory records for this color
-                  const inventoryRecords = await tx
-                        .select()
-                        .from(productInventory)
-                        .where(
-                          and(
-                            eq(productInventory.productId, productId),
-                            eq(productInventory.variantId, variantId),
-                          )
-                        )
-                        .for('update');
-                  
-                  // Protect sizes that still have stock
-                  for(const size of sizesToRemove){
-                    const inventory = inventoryRecords.find(
-                      (item) => item.variantSizeId === size.id,
-                    );
+        // Identify removed sizes
+        const sizesToRemove = existingSizes.filter(
+          (existing) =>
+            !normalizedSizes.some(
+              (size) => size.toLowerCase() === existing.size.toLowerCase(),
+            ),
+        );
 
-                    if(inventory && inventory.stockQuantity > 0){
-                      return {
-                        success: false,
-                        message: `Cannot remove size ${size.size} because it still has available stock.`,
-                      }
-                    }
-                  }
+        // Lock the inventory records for this color
+        const inventoryRecords = await tx
+          .select()
+          .from(productInventory)
+          .where(
+            and(
+              eq(productInventory.productId, productId),
+              eq(productInventory.variantId, variantId),
+            ),
+          )
+          .for('update');
 
-                  // Protect sizes referenced by historical orders
-                  const historicalOrders = await tx
-                        .select({size: orderItems.size})
-                        .from(orderItems)
-                        .where(eq(orderItems.variantId, variantId)); 
-                  
-                        for(const size of sizesToRemove){
-                          const hasOrders = historicalOrders.some(
-                            (order) => 
-                              order.size?.toLowerCase() === size.size.toLowerCase(),
-                          );
+        // Protect sizes that still have stock
+        for (const size of sizesToRemove) {
+          const inventory = inventoryRecords.find(
+            (item) => item.variantSizeId === size.id,
+          );
 
-                          if(hasOrders){
-                            return{
-                              success: false,
-                              message: `Cannot remove size ${size.size} because it has been ordered before.`,
-                            }
-                          }
-                        }
+          if (inventory && inventory.stockQuantity > 0) {
+            return {
+              success: false,
+              message: `Cannot remove size ${size.size} because it still has available stock.`,
+            };
+          }
+        }
 
-                        // Find color-only inventory
-                        const colorInventory = inventoryRecords.find(
-                          (item) => item.variantSizeId === null,
-                        );
+        // Protect sizes referenced by historical orders
+        const historicalOrders = await tx
+          .select({ size: orderItems.size })
+          .from(orderItems)
+          .where(eq(orderItems.variantId, variantId));
 
-                        // Protect color-only inventory before adding sizes
-                        if(
-                          normalizedSizes.length > 0 &&
-                          colorInventory &&
-                          colorInventory.stockQuantity > 0
-                        ){
-                          return{
-                            success: false,
-                            message: 'This color has available stock. Reconcile its stock before adding sizes.',
-                          } 
-                        }
-                  
-                  // Protect historical color-only orders
-                  if(
-                    normalizedSizes.length > 0 &&
-                    existingSizes.length === 0 &&
-                    historicalOrders.some((order) => order.size === null)
-                  ){
-                    return {
-                      success: false,
-                      message: 'This color has previous orders without sizes and cannot be converted to sized inventory yet.',
-                    }
-                  }
+        for (const size of sizesToRemove) {
+          const hasOrders = historicalOrders.some(
+            (order) => order.size?.toLowerCase() === size.size.toLowerCase(),
+          );
 
-                // Delete only removed sizes
-                for (const size of sizesToRemove){
-                  await tx
-                    .delete(productVariantSizes)
-                    .where(eq(productVariantSizes.id, size.id));
-                }
+          if (hasOrders) {
+            return {
+              success: false,
+              message: `Cannot remove size ${size.size} because it has been ordered before.`,
+            };
+          }
+        }
 
-                // Remove obsolete color-only inventory
-                if(normalizedSizes.length > 0 && colorInventory){
-                  await tx
-                    .delete(productInventory)
-                    .where(eq(productInventory.id, colorInventory.id));
-                }
+        // Find color-only inventory
+        const colorInventory = inventoryRecords.find(
+          (item) => item.variantSizeId === null,
+        );
 
-                // Create new sizes and their inventory
-                for (const size of sizesToAdd){
-                  const [newSize] = await tx
-                      .insert(productVariantSizes)
-                      .values({
-                        variantId,
-                        size,
-                      })
-                      .returning({
-                        id: productVariantSizes.id,
-                      });
+        // Protect color-only inventory before adding sizes
+        if (
+          normalizedSizes.length > 0 &&
+          colorInventory &&
+          colorInventory.stockQuantity > 0
+        ) {
+          return {
+            success: false,
+            message:
+              'This color has available stock. Reconcile its stock before adding sizes.',
+          };
+        }
 
-                  if(!newSize){
-                    throw new Error('Could not create size.');
-                  }
+        // Protect historical color-only orders
+        if (
+          normalizedSizes.length > 0 &&
+          existingSizes.length === 0 &&
+          historicalOrders.some((order) => order.size === null)
+        ) {
+          return {
+            success: false,
+            message:
+              'This color has previous orders without sizes and cannot be converted to sized inventory yet.',
+          };
+        }
 
-                  await tx.insert(productInventory).values({
-                    productId,
-                    variantId,
-                    variantSizeId: newSize.id,
-                    sku: `SIZ-${newSize.id.replace(/-/g, '').toUpperCase()}`,
-                    stockQuantity: 0,
-                    lowStockThreshold: 5,
-                  })
-                }
+        // Delete removed sizes in one query.
+        if (sizesToRemove.length > 0) {
+          await tx.delete(productVariantSizes).where(
+            and(
+              eq(productVariantSizes.variantId, variantId),
+              inArray(
+                productVariantSizes.id,
+                sizesToRemove.map((size) => size.id),
+              ),
+            ),
+          );
+        }
 
-                // Restore color-only inventory if all sizes are removed
-                if(normalizedSizes.length === 0 && !colorInventory){
-                  await tx.insert(productInventory).values({
-                    productId,
-                    variantId,
-                    sku: `VAR-${variantId.replace(/-/g, '').toUpperCase()}`,
-                    stockQuantity: 0,
-                    lowStockThreshold: 5,
-                  });
-                }
+        // Remove obsolete color-only inventory
+        if (normalizedSizes.length > 0 && colorInventory) {
+          await tx
+            .delete(productInventory)
+            .where(eq(productInventory.id, colorInventory.id));
+        }
 
-                return {
-                  success: true,
-                  message: 'Sizes saved successfully.',
-                }
-    });
+        // Create all new sizes in one query.
+        if (sizesToAdd.length > 0) {
+          const newSizes = await tx
+            .insert(productVariantSizes)
+            .values(
+              sizesToAdd.map((size) => ({
+                variantId,
+                size,
+              })),
+            )
+            .returning({
+              id: productVariantSizes.id,
+            });
 
-    if(result.success){
+          // Verify that all sizes were created.
+          if (newSizes.length !== sizesToAdd.length) {
+            throw new Error('Could not create all sizes.');
+          }
+
+          // Create inventory for all new sizes in one query.
+          await tx.insert(productInventory).values(
+            newSizes.map((size) => ({
+              productId,
+              variantId,
+              variantSizeId: size.id,
+              sku: `SIZ-${size.id.replace(/-/g, '').toUpperCase()}`,
+              stockQuantity: 0,
+              lowStockThreshold: 5,
+            })),
+          );
+        }
+
+        // Restore color-only inventory if all sizes are removed
+        if (normalizedSizes.length === 0 && !colorInventory) {
+          await tx.insert(productInventory).values({
+            productId,
+            variantId,
+            sku: `VAR-${variantId.replace(/-/g, '').toUpperCase()}`,
+            stockQuantity: 0,
+            lowStockThreshold: 5,
+          });
+        }
+
+        return {
+          success: true,
+          message: 'Sizes saved successfully.',
+        };
+      },
+    );
+
+    if (result.success) {
       revalidatePath(`/admin/products/${productId}/variants`);
       revalidatePath('/admin/products');
       revalidatePath('/admin/inventory');
+      revalidatePath(`/admin/inventory/product/${productId}`);
       revalidatePath(`/products/${productId}`);
       revalidatePath('/shop');
     }
 
     return result;
-
   } catch (error) {
     console.error('Save product variant sizes error.', error);
 

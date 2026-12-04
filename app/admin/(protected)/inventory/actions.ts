@@ -110,10 +110,6 @@ export async function updateInventory(
     }
 
     revalidatePath('/admin/inventory');
-    revalidatePath(`/admin/inventory/${id}/edit`);
-    revalidatePath(`/products/${updated.productId}`);
-    revalidatePath('/shop');
-    revalidatePath('/');
 
     return {
       success: true,

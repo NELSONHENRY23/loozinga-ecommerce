@@ -97,7 +97,6 @@ export default function InventoryEditForm({
       }
 
       router.push('/admin/inventory');
-      router.refresh();
 
     } catch {
       setMessage('Failed to save inventory. Please try again.');

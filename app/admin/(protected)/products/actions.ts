@@ -207,6 +207,45 @@ export async function deleteProduct(productId: string) {
 
   try {
     const result = await db.transaction(async (tx) => {
+      // Lock the product before checking its inventory.
+const [product] = await tx
+  .select({ id: products.id })
+  .from(products)
+  .where(eq(products.id, parsed.data))
+  .for('update');
+
+if (!product) {
+  return {
+    deleted: false,
+    message: 'Product not found.',
+    publicIds: [],
+    missingIds: 0,
+  };
+}
+
+// Get and lock all inventory records for this product.
+const inventory = await tx
+  .select({
+    stockQuantity: productInventory.stockQuantity,
+  })
+  .from(productInventory)
+  .where(eq(productInventory.productId, parsed.data))
+  .for('update');
+
+// Check whether any inventory still has stock.
+const hasStock = inventory.some(
+  (item) => item.stockQuantity > 0,
+);
+
+if (hasStock) {
+  return {
+    deleted: false,
+    message: 'Cannot delete this product because it still has available stock.',
+    publicIds: [],
+    missingIds: 0,
+  };
+}
+
       // Get Cloudinary IDs before deleting the product.
       const images = await tx
         .select({
@@ -232,10 +271,12 @@ export async function deleteProduct(productId: string) {
       };
     });
 
+    
+
     if (!result.deleted) {
       return {
         success: false,
-        message: 'Product not found.',
+        message: result.message ?? 'Product not found.',
       };
     }
 
@@ -262,6 +303,7 @@ export async function deleteProduct(productId: string) {
     }).length;
 
     revalidatePath('/admin/products');
+    revalidatePath('/admin/inventory');
 
     if (failed > 0 || result.missingIds > 0) {
       return {

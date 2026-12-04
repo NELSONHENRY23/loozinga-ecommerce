@@ -309,6 +309,33 @@ export async function deleteProductVariant(
         };
       }
 
+      // Get and lock inventory records for this variant.
+      const inventory = await tx
+        .select({
+          stockQuantity: productInventory.stockQuantity,
+        })
+        .from(productInventory)
+        .where(
+          and(
+            eq(productInventory.productId, productId),
+            eq(productInventory.variantId, variantId),
+          ),
+        )
+        .for('update');
+
+      // Prevent deletion when any size has available stock.
+      const hasStock = inventory.some(
+        (item) => item.stockQuantity > 0,
+      )
+
+      if(hasStock){
+        return {
+          success: false,
+          message:
+            'Cannot delete this color because it still has available stock.',
+        };
+      }
+
       // Preserve at least one purchasable variant.
       const variants = await tx
         .select({ id: productVariants.id })
@@ -367,6 +394,7 @@ export async function deleteProductVariant(
     });
 
     if (result.success) {
+      revalidatePath('/admin/inventory');
       revalidatePath(`/admin/products/${productId}/variants`);
       revalidatePath('/admin/products');
       revalidatePath(`/products/${productId}`);

@@ -315,7 +315,7 @@ export default async function InventoryPage({
                 <th className="px-5 py-4">Threshold</th>
                 <th className="px-5 py-4">Status</th>
                 <th className="px-5 py-4">Last Updated</th>
-                <th className="px-5 py-4">Edit</th>
+                <th className="px-5 py-4">Actions</th>
               </tr>
             </thead>
 
@@ -397,13 +397,24 @@ export default async function InventoryPage({
                         })}
                       </td>
                       <td className="px-5 py-4">
-                        <Link
-                          href={`/admin/inventory/${item.id}/edit`}
-                          className="inline-flex w-fit items-center gap-2 whitespace-nowrap rounded bg-blue-500 px-3 py-2 text-xs font-medium text-white transition hover:bg-blue-600"
-                        >
-                          <Pencil size={16} />
-                          Edit
-                        </Link>
+                        <div className="flex items-center gap-2">
+                          <Link
+                            href={`/admin/inventory/${item.id}/edit`}
+                            className="inline-flex items-center gap-2 whitespace-nowrap rounded bg-blue-500 px-3 py-2 text-xs font-medium text-white transition hover:bg-blue-600"
+                          >
+                            <Pencil size={16} />
+                            Edit
+                          </Link>
+
+                          <Link
+                            href={`/admin/inventory/product/${item.productId}`}
+                            className="inline-flex items-center gap-2 whitespace-nowrap rounded bg-[#26c281] px-3 py-2 text-xs font-medium text-white transition hover:bg-[#20a66e]"
+                          >
+                            <Package size={16} />
+                            Manage Stock
+                          </Link>
+
+                        </div>
                       </td>
                     </tr>
                   );

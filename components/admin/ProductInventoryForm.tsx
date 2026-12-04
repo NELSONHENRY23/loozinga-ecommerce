@@ -2,6 +2,9 @@
 'use client';
 
 import { useState } from 'react';
+import { useRouter } from 'next/navigation';
+
+import { updateProductInventory } from '@/app/admin/(protected)/inventory/actions';
 
 type InventoryItem = {
   id: string;
@@ -23,6 +26,16 @@ export default function ProductInventoryForm({
   productId,
   inventory,
 }: ProductInventoryFormProps) {
+    const router = useRouter();
+
+const [pending, setPending] = useState(false);
+
+const [message, setMessage] = useState('');
+
+const [messageType, setMessageType] = useState<
+  'success' | 'error'
+>('success');
+
   // Store editable values separately from original data.
   const [rows, setRows] = useState(() =>
     inventory.map((item) => ({
@@ -90,6 +103,60 @@ export default function ProductInventoryForm({
         lowStockThreshold: String(item.lowStockThreshold),
       })),
     );
+  }
+
+  async function handleSave() {
+    if (
+      pending ||
+      hasInvalidValues ||
+      changedRows.length === 0
+    ) {
+      return;
+    }
+  
+    setPending(true);
+    setMessage('');
+  
+    try {
+      const items = changedRows.map((row) => {
+        const original = inventory.find(
+          (item) => item.id === row.id,
+        );
+  
+        if (!original) {
+          throw new Error('Original inventory not found.');
+        }
+  
+        return {
+          id: row.id,
+          stockQuantity: Number(row.stockQuantity),
+          lowStockThreshold: Number(row.lowStockThreshold),
+          expectedStockQuantity: original.stockQuantity,
+          expectedUpdatedAt: original.updatedAt,
+        };
+      });
+  
+      const result = await updateProductInventory({
+        productId,
+        items,
+      });
+  
+      setMessage(result.message);
+  
+      setMessageType(
+        result.success ? 'success' : 'error',
+      );
+  
+      if (result.success) {
+        // Return to the updated inventory dashboard.
+        router.push('/admin/inventory');
+      }
+    } catch {
+      setMessageType('error');
+      setMessage('Failed to save inventory. Please try again.');
+    } finally {
+      setPending(false);
+    }
   }
 
   const inputClass =
@@ -191,6 +258,7 @@ export default function ProductInventoryForm({
                         min={0}
                         max={2147483647}
                         step={1}
+                        disabled={pending}
                         aria-label={`Stock for ${row.sku}`}
                         value={row.stockQuantity}
                         onChange={(event) =>
@@ -210,6 +278,7 @@ export default function ProductInventoryForm({
                         min={0}
                         max={2147483647}
                         step={1}
+                        disabled={pending}
                         aria-label={`Threshold for ${row.sku}`}
                         value={row.lowStockThreshold}
                         onChange={(event) =>
@@ -253,20 +322,37 @@ export default function ProductInventoryForm({
           {changedRows.length} modified inventory record(s)
         </p>
 
+        {message && (
+  <p
+    role="status"
+    className={`mx-5 mt-4 rounded border p-3 text-sm ${
+      messageType === 'success'
+        ? 'border-green-200 bg-green-50 text-green-700'
+        : 'border-red-200 bg-red-50 text-red-700'
+    }`}
+  >
+    {message}
+  </p>
+)}
+
         <div className="flex flex-wrap gap-3">
-          <button
-            type="button"
-            disabled
-            title="Bulk saving will be implemented next"
-            className="rounded bg-[#26c281] px-5 py-2.5 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            Save All Changes
-          </button>
+        <button
+  type="button"
+  onClick={handleSave}
+  disabled={
+    pending ||
+    hasInvalidValues ||
+    changedRows.length === 0
+  }
+  className="rounded bg-[#26c281] px-5 py-2.5 text-sm font-medium text-white transition hover:bg-[#20a66e] disabled:cursor-not-allowed disabled:opacity-50"
+>
+  {pending ? 'Saving...' : 'Save All Changes'}
+</button>
 
           <button
             type="button"
             onClick={resetChanges}
-            disabled={changedRows.length === 0}
+            disabled={pending || changedRows.length === 0}
             className="rounded border border-gray-300 px-5 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
           >
             Reset Changes

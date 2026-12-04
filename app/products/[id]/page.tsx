@@ -148,6 +148,7 @@ export default async function ProductDetailsPage({
           variantSizeId: productInventory.variantSizeId,
           size: productVariantSizes.size,
           stockQuantity: productInventory.stockQuantity,
+          lowStockThreshold: productInventory.lowStockThreshold,
         })
         .from(productInventory)
         .leftJoin(

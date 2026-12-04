@@ -6,6 +6,7 @@ import { Check } from 'lucide-react';
 import ProductGallery from '@/components/storefront/ProductGallery';
 import AddToCartButton from '@/components/storefront/AddToCartButton';
 import { getColorHex } from '@/utils/color-swatches';
+import StockStatus from '@/components/storefront/StockStatus';
 
 type Variant = {
   id: string;
@@ -23,6 +24,7 @@ type StorefrontInventory = {
   variantSizeId: string | null;
   size: string | null;
   stockQuantity: number;
+  lowStockThreshold: number;
 };
 
 type GalleryImage = {
@@ -111,6 +113,8 @@ export default function ProductVariantSelector({
     requiresSize && !selectedSize
       ? null
       : (selectedInventory?.stockQuantity ?? 0);
+
+  const lowStockThreshold = selectedInventory?.lowStockThreshold ?? 5;
 
   function handleVariantChange(variantId: string) {
     setSelectedVariantId(variantId);
@@ -223,11 +227,12 @@ export default function ProductVariantSelector({
         )}
 
         <div className="pt-3 sm:pt-4">
-          {/* Temporary inventory verification */}
-          <p className="mb-3 text-sm text-gray-600">
-            Available stock: {availableStock ?? 'Select a size'}
-          </p>
-
+          <div className="mb-4">
+            <StockStatus
+              stock={availableStock}
+              lowStockThreshold={lowStockThreshold}
+            />
+          </div>
           <AddToCartButton
             requiresSize={requiresSize}
             product={{

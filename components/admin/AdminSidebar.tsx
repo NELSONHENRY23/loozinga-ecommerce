@@ -9,6 +9,7 @@ import {
     LayoutDashboard,
     LogOut,
     PackagePlus,
+    Package,
     Tags,
     User,
     Users,
@@ -35,6 +36,11 @@ const menuItems = [
         name: "Add New Product",
         href: "/admin/products/new",
         icon: PackagePlus,
+    },
+    {
+        name: "Inventory",
+        href: "/admin/inventory",
+        icon: Package,
     },
     {
         name: "Categories",

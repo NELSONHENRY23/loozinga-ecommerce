@@ -1,8 +1,7 @@
+'use client';
 
-"use client";
-
-import { ShoppingCart, Check } from "lucide-react";
-import { useCart } from "./CartProvider";
+import { ShoppingCart, Check } from 'lucide-react';
+import { useCart } from './CartProvider';
 
 type Props = {
   product: {
@@ -16,24 +15,36 @@ type Props = {
     image: string | null;
   };
   requiresSize: boolean;
+  availableStock: number | null;
 };
 
-export default function AddToCartButton({ product, requiresSize }: Props) {
+export default function AddToCartButton({
+  product,
+  requiresSize,
+  availableStock,
+}: Props) {
   const { items, addItem, loaded } = useCart();
 
-  const canAdd = product.variantId !== null && (!requiresSize || product.size !== null);
+  const isOutOfStock =
+    availableStock !== null && availableStock <= 0;
 
-  // Check whether this exact color variant is already in the cart.
+  const canAdd =
+    availableStock !== null &&
+    availableStock > 0 &&
+    (!requiresSize || product.size !== null);
+
+  // Check whether this exact combination is already in the cart.
   const added = items.some(
     (item) =>
       item.id === product.id &&
-     item.variantId === product.variantId &&
-     item.color === product.color &&
+      item.variantId === product.variantId &&
+      item.color === product.color &&
       item.size === product.size,
   );
 
   function handleAdd() {
-    if(!loaded ||!canAdd) return;
+    if (!loaded || !canAdd) return;
+
     addItem(product);
   }
 
@@ -41,14 +52,16 @@ export default function AddToCartButton({ product, requiresSize }: Props) {
     <button
       type="button"
       onClick={handleAdd}
-      disabled={!loaded ||!canAdd}
-      className="flex w-full items-center justify-center gap-3 rounded-lg bg-gray-900 px-6 py-4 font-semibold text-white transition hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-50"
+      disabled={!loaded || !canAdd}
+      className="flex w-full items-center justify-center gap-3 rounded-lg bg-gray-900 px-6 py-4 font-semibold text-white transition enabled:hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-50"
     >
-      {
-      !loaded ? (
-        "Loading Cart..."
-      ):
-      added ? (
+      {!loaded ? (
+        'Loading Cart...'
+      ) : isOutOfStock ? (
+        'Out of Stock'
+      ) : !canAdd ? (
+        'Select a Size'
+      ) : added ? (
         <>
           <Check size={20} />
           Added — Add Another
@@ -56,7 +69,7 @@ export default function AddToCartButton({ product, requiresSize }: Props) {
       ) : (
         <>
           <ShoppingCart size={20} />
-          {canAdd ? "Add to Cart" : "Select a Size"}
+          Add to Cart
         </>
       )}
     </button>

@@ -46,6 +46,40 @@ type Props = {
   inventory: StorefrontInventory[];
 };
 
+// Check whether a color has any purchasable inventory.
+function isVariantInStock(variant: Variant, inventory: StorefrontInventory[]) {
+  return inventory.some((item) => {
+    if (item.variantId !== variant.id || item.stockQuantity <= 0) {
+      return false;
+    }
+
+    if (variant.sizes.length === 0) {
+      return item.variantSizeId === null;
+    }
+
+    return (
+      item.variantSizeId !== null &&
+      item.size !== null &&
+      variant.sizes.includes(item.size)
+    );
+  });
+}
+
+// Check stock for a specific color and size.
+function isSizeInStock(
+  variantId: string,
+  size: string,
+  inventory: StorefrontInventory[],
+) {
+  return inventory.some(
+    (item) =>
+      item.variantId === variantId &&
+      item.variantSizeId !== null &&
+      item.size === size &&
+      item.stockQuantity > 0,
+  );
+}
+
 export default function ProductVariantSelector({
   product,
   variants,
@@ -53,10 +87,16 @@ export default function ProductVariantSelector({
   inventory,
   initialColor = '',
 }: Props) {
+  const requestedVariant = variants.find(
+    (variant) => variant.color.toLowerCase() === initialColor.toLowerCase(),
+  );
+
+  const firstAvailableVariant = variants.find((variant) =>
+    isVariantInStock(variant, inventory),
+  );
+
   const initialVariant =
-    variants.find(
-      (variant) => variant.color.toLowerCase() === initialColor.toLowerCase(),
-    ) ?? variants[0];
+    requestedVariant ?? firstAvailableVariant ?? variants[0];
 
   const [selectedVariantId, setSelectedVariantId] = useState(
     initialVariant?.id ?? '',
@@ -109,8 +149,15 @@ export default function ProductVariantSelector({
     );
   });
 
-  const availableStock =
-    requiresSize && !selectedSize
+  const hasAvailableSelection =
+    variants.length === 0
+      ? (selectedInventory?.stockQuantity ?? 0) > 0
+      : selectedVariant !== undefined &&
+        isVariantInStock(selectedVariant, inventory);
+
+  const availableStock = !hasAvailableSelection
+    ? 0
+    : requiresSize && !selectedSize
       ? null
       : (selectedInventory?.stockQuantity ?? 0);
 
@@ -146,6 +193,7 @@ export default function ProductVariantSelector({
                 {variants.map((variant) => {
                   const isSelected = selectedVariantId === variant.id;
                   const hex = getColorHex(variant.color);
+                  const isInStock = isVariantInStock(variant, inventory);
 
                   const lightColors = [
                     '#FFFFFF',
@@ -161,11 +209,18 @@ export default function ProductVariantSelector({
                     <button
                       key={variant.id}
                       type="button"
+                      disabled={!isInStock}
                       onClick={() => handleVariantChange(variant.id)}
-                      aria-label={`Select ${variant.color}`}
+                      aria-label={`${variant.color}${
+                        !isInStock ? ' - Out of stock' : ''
+                      }`}
                       aria-pressed={isSelected}
-                      title={variant.color}
-                      className={`flex h-11 w-11 items-center justify-center rounded-full border-2 p-1 transition hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-900 ${
+                      title={
+                        isInStock
+                          ? variant.color
+                          : `${variant.color} - Out of stock`
+                      }
+                      className={`relative flex h-11 w-11 items-center justify-center rounded-full border-2 p-1 transition enabled:hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-900 disabled:cursor-not-allowed disabled:opacity-40 ${
                         isSelected ? 'border-gray-900' : 'border-transparent'
                       }`}
                     >
@@ -181,6 +236,13 @@ export default function ProductVariantSelector({
                           />
                         )}
                       </span>
+
+                      {!isInStock && (
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute left-1/2 top-1/2 h-0.5 w-9 -translate-x-1/2 -translate-y-1/2 -rotate-45 bg-red-600"
+                        />
+                      )}
                     </button>
                   );
                 })}
@@ -201,21 +263,40 @@ export default function ProductVariantSelector({
 
               {availableSizes.length > 0 ? (
                 <div className="flex flex-wrap gap-2.5">
-                  {availableSizes.map((size) => (
-                    <button
-                      key={size}
-                      type="button"
-                      onClick={() => setSelectedSize(size)}
-                      aria-pressed={selectedSize === size}
-                      className={`flex h-11 min-w-11 items-center justify-center rounded-lg border px-3 text-sm transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-900 ${
-                        selectedSize === size
-                          ? 'border-gray-900 bg-gray-900 text-white'
-                          : 'border-gray-300 bg-white hover:border-gray-600'
-                      }`}
-                    >
-                      {size}
-                    </button>
-                  ))}
+                  {availableSizes.map((size) => {
+                    const isSelected = selectedSize === size;
+
+                    const isInStock =
+                      selectedVariant !== undefined &&
+                      isSizeInStock(selectedVariant.id, size, inventory);
+
+                    return (
+                      <button
+                        key={size}
+                        type="button"
+                        disabled={!isInStock}
+                        onClick={() => setSelectedSize(size)}
+                        aria-pressed={isSelected}
+                        aria-label={`${size}${
+                          !isInStock ? ' - Out of stock' : ''
+                        }`}
+                        title={
+                          isInStock
+                            ? `Size ${size}`
+                            : `Size ${size} - Out of stock`
+                        }
+                        className={`flex h-11 min-w-11 items-center justify-center rounded-lg border px-3 text-sm transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-900 ${
+                          !isInStock
+                            ? 'cursor-not-allowed border-gray-200 bg-gray-100 text-gray-400 line-through'
+                            : isSelected
+                              ? 'border-gray-900 bg-gray-900 text-white'
+                              : 'border-gray-300 bg-white hover:border-gray-600'
+                        }`}
+                      >
+                        {size}
+                      </button>
+                    );
+                  })}
                 </div>
               ) : (
                 <p className="text-sm text-gray-500">
@@ -235,6 +316,7 @@ export default function ProductVariantSelector({
           </div>
           <AddToCartButton
             requiresSize={requiresSize}
+            availableStock={availableStock}
             product={{
               id: product.id,
               name: product.name,
@@ -243,7 +325,10 @@ export default function ProductVariantSelector({
               size: selectedSize || null,
               price: product.price,
               offer: product.offer,
-              image: selectedVariant?.image?.secureUrl ?? null,
+              image:
+                selectedVariant?.image?.secureUrl ??
+                fallbackImage?.secureUrl ??
+                null,
             }}
           />
         </div>

@@ -28,6 +28,7 @@ import Footer from '@/components/storefront/Footer';
 import ProductCard from '@/components/storefront/ProductCard';
 import ShopFilters from '@/components/storefront/ShopFilters';
 import { getProductColors } from '@/utils/product-colors';
+import { getProductAvailability } from '@/utils/product-availability';
 
 export const dynamic = 'force-dynamic';
 
@@ -242,6 +243,14 @@ export default async function ShopPage({ searchParams }: ShopPageProps) {
     // Fetch all available colors for product cards
     const colorsByProduct = await getProductColors(productIds);
     
+    // Fetch inventory availability for the current page.
+const availabilityByProduct =
+  await getProductAvailability(
+    productIds,
+    color,
+    size,
+  );
+
     // Fetch images matching the selected color
     const selectedVariantImages =
       color && productIds.length > 0
@@ -276,14 +285,22 @@ export default async function ShopPage({ searchParams }: ShopPageProps) {
       }
     }
     
-    // Prepare product cards with colors and images
-    const productsWithColors = productList.map((product) => ({
-      ...product,
-      mainImage:
-        selectedImageByProduct.get(product.id) ??
-        product.mainImage,
-      colors: colorsByProduct.get(product.id) ?? [],
-    }));
+   // Prepare product cards with colors, images and stock.
+const productsWithColors = productList.map((product) => {
+  const availability =
+    availabilityByProduct.get(product.id);
+
+  return {
+    ...product,
+    mainImage:
+      selectedImageByProduct.get(product.id) ??
+      product.mainImage,
+    colors: colorsByProduct.get(product.id) ?? [],
+    inStock: availability?.inStock ?? false,
+    availableColors:
+      availability?.availableColors ?? [],
+  };
+});
 
   // Preserve filters when changing pages
   function getPageUrl(page: number) {

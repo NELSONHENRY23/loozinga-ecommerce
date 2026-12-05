@@ -8,6 +8,7 @@ import Navbar from '@/components/storefront/Navbar';
 import ProductCard from '@/components/storefront/ProductCard';
 import Footer from '@/components/storefront/Footer';
 import { getProductColors } from '@/utils/product-colors';
+import { getProductAvailability } from '@/utils/product-availability';
 
 export const dynamic = 'force-dynamic';
 
@@ -33,14 +34,28 @@ export default async function HomePage() {
     .orderBy(desc(products.createdAt))
     .limit(12);
 
-  const colorsByProduct = await getProductColors(
-    productList.map((product) => product.id),
-  );
-
-  const productsWithColors = productList.map((product) => ({
-    ...product,
-    colors: colorsByProduct.get(product.id) ?? [],
-  }));
+    const productIds = productList.map(
+      (product) => product.id,
+    );
+    
+    const colorsByProduct =
+      await getProductColors(productIds);
+    
+    const availabilityByProduct =
+      await getProductAvailability(productIds);
+    
+    const productsWithColors = productList.map((product) => {
+      const availability =
+        availabilityByProduct.get(product.id);
+    
+      return {
+        ...product,
+        colors: colorsByProduct.get(product.id) ?? [],
+        inStock: availability?.inStock ?? false,
+        availableColors:
+          availability?.availableColors ?? [],
+      };
+    });
 
   return (
     <div className="min-h-screen bg-gray-50 text-gray-900">

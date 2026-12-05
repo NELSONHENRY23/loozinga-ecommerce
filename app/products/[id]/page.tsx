@@ -19,6 +19,7 @@ import Navbar from "@/components/storefront/Navbar";
 import Footer from "@/components/storefront/Footer";
 import ProductCard from "@/components/storefront/ProductCard";
 import { getProductColors } from "@/utils/product-colors";
+import { getProductAvailability } from '@/utils/product-availability';
 
 export const dynamic = "force-dynamic";
 
@@ -106,14 +107,30 @@ export default async function ProductDetailsPage({
   .orderBy(desc(products.createdAt))
   .limit(4);
 
-  const relatedColorsByProduct = await getProductColors(
-    relatedProducts.map((product) => product.id),
+  const relatedProductIds = relatedProducts.map(
+    (product) => product.id,
   );
-
-  const relatedProductsWithColors = relatedProducts.map((product) => ({
-    ...product,
-    colors: relatedColorsByProduct.get(product.id) ?? [],
-  }));
+  
+  const relatedColorsByProduct =
+    await getProductColors(relatedProductIds);
+  
+  const relatedAvailabilityByProduct =
+    await getProductAvailability(relatedProductIds);
+  
+  const relatedProductsWithColors =
+    relatedProducts.map((product) => {
+      const availability =
+        relatedAvailabilityByProduct.get(product.id);
+  
+      return {
+        ...product,
+        colors:
+          relatedColorsByProduct.get(product.id) ?? [],
+        inStock: availability?.inStock ?? false,
+        availableColors:
+          availability?.availableColors ?? [],
+      };
+    });
 
   // Fetch the product's available color variants.
   const variants = await db

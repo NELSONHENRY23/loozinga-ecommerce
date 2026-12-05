@@ -12,6 +12,8 @@ type ProductCardProps = {
     categoryName: string | null;
     mainImage: string | null;
     colors?: string[];
+    inStock: boolean;
+    availableColors: string[];
   };
   selectedColor?: string;
 };
@@ -78,34 +80,77 @@ export default function ProductCard({
           )}
         </div>
 
-        {product.colors && product.colors.length > 0 && (
-          <div className="pt-2">
-            <p className="mb-2 text-xs text-gray-500">Available colors</p>
+        <div
+  className={`flex items-center gap-1.5 text-xs font-medium ${
+    product.inStock
+      ? 'text-green-700'
+      : 'text-red-700'
+  }`}
+>
+  <span
+    aria-hidden="true"
+    className={`h-2 w-2 shrink-0 rounded-full ${
+      product.inStock
+        ? 'bg-green-600'
+        : 'bg-red-600'
+    }`}
+  />
 
-            <div className="flex flex-wrap items-center gap-2">
-              {product.colors.map((color) => {
-                const isSelected = 
-                      selectedColor.toLowerCase() === color.toLowerCase();
+  <span>
+    {product.inStock ? 'In Stock' : 'Out of Stock'}
+  </span>
+</div>
 
-                return (
-                  <span
-                    key={color}
-                    title={color}
-                    aria-label={color}
-                    className={`inline-block h-5 w-5 rounded-full border border-gray-300 transition 
-                      ${
-                        isSelected
-                          ? 'ring-2 ring-gray-900 ring-offset-2'
-                          : 'ring-1 ring-gray-100'
-                      }
-                      `}
-                    style={{ backgroundColor: getColorHex(color) }}
-                  />
-                );
-              })}
-            </div>
-          </div>
-        )}
+{product.colors && product.colors.length > 0 && (
+  <div className="pt-2">
+    <p className="mb-2 text-xs text-gray-500">
+      Colors
+    </p>
+
+    <div className="flex flex-wrap items-center gap-2">
+      {product.colors.map((color) => {
+        const isSelected =
+          selectedColor.toLowerCase() ===
+          color.toLowerCase();
+
+        const isAvailable =
+          product.availableColors.includes(color);
+
+        return (
+          <span
+            key={color}
+            role="img"
+            title={
+              isAvailable
+                ? color
+                : `${color} - Out of stock`
+            }
+            aria-label={
+              isAvailable
+                ? color
+                : `${color} - Out of stock`
+            }
+            className={`relative inline-block h-5 w-5 rounded-full border border-gray-300 ${
+              isSelected
+                ? 'ring-2 ring-gray-900 ring-offset-2'
+                : 'ring-1 ring-gray-100'
+            } ${!isAvailable ? 'opacity-40' : ''}`}
+            style={{
+              backgroundColor: getColorHex(color),
+            }}
+          >
+            {!isAvailable && (
+              <span
+                aria-hidden="true"
+                className="absolute left-1/2 top-1/2 h-0.5 w-5 -translate-x-1/2 -translate-y-1/2 -rotate-45 bg-red-600"
+              />
+            )}
+          </span>
+        );
+      })}
+    </div>
+  </div>
+)}
       </div>
     </Link>
   );

@@ -2,7 +2,7 @@
 
 import { and, inArray, eq } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
-import {  z } from 'zod';
+import { z } from 'zod';
 
 import { db } from '@/app/db';
 import {
@@ -12,6 +12,7 @@ import {
   profiles,
   productVariants,
   productVariantSizes,
+  productInventory,
 } from '@/app/db/schema';
 import { createClient } from '@/utils/superbase/server';
 import { createAdminClient } from '@/utils/superbase/admin';
@@ -39,10 +40,10 @@ const checkoutSchema = z.object({
 
 export type CheckoutInput = z.infer<typeof checkoutSchema>;
 
-class CheckoutValidationError extends Error{
-  constructor(message: string){
+class CheckoutValidationError extends Error {
+  constructor(message: string) {
     super(message);
-    this.name = "CheckoutValidationError";
+    this.name = 'CheckoutValidationError';
   }
 }
 
@@ -146,27 +147,27 @@ export async function placeOrder(input: CheckoutInput) {
   const data = parsed.data;
 
   const [existingOrder] = await db
-      .select({
-        id: orders.id,
-        orderNumber: orders.orderNumber,
-      })
-      .from(orders)
-      .where(
-        and(
-          eq(orders.checkoutRequestId, data.checkoutRequestId),
-          eq(orders.userId, user.id),
-        )
-      )
-      .limit(1);
+    .select({
+      id: orders.id,
+      orderNumber: orders.orderNumber,
+    })
+    .from(orders)
+    .where(
+      and(
+        eq(orders.checkoutRequestId, data.checkoutRequestId),
+        eq(orders.userId, user.id),
+      ),
+    )
+    .limit(1);
 
-      if(existingOrder){
-        return{
-          success: true,
-          message: 'Order already placed successfully.',
-          orderId: existingOrder.id,
-          orderNumber: existingOrder.orderNumber,
-        }
-      }
+  if (existingOrder) {
+    return {
+      success: true,
+      message: 'Order already placed successfully.',
+      orderId: existingOrder.id,
+      orderNumber: existingOrder.orderNumber,
+    };
+  }
 
   // Prevent duplcate lines for the same product and variant
   const ItemKeys = data.items.map(
@@ -226,6 +227,7 @@ export async function placeOrder(input: CheckoutInput) {
       availableVariants.length > 0
         ? await db
             .select({
+              id: productVariantSizes.id,
               variantId: productVariantSizes.variantId,
               size: productVariantSizes.size,
             })
@@ -238,16 +240,29 @@ export async function placeOrder(input: CheckoutInput) {
             )
         : [];
 
-    const sizeKeys = new Set(
-      availableSizes.map((item) => `${item.variantId}:${item.size}`),
+    const sizeMap = new Map(
+      availableSizes.map((item) => [`${item.variantId}:${item.size}`, item.id]),
     );
+
+    // Load current inventory for the products in the cart.
+    const inventory = await db
+      .select({
+        productId: productInventory.productId,
+        variantId: productInventory.variantId,
+        variantSizeId: productInventory.variantSizeId,
+        stockQuantity: productInventory.stockQuantity,
+      })
+      .from(productInventory)
+      .where(inArray(productInventory.productId, productIds));
 
     // Calculate prices using server-side data
     const calculatedItems = data.items.map((item) => {
       const product = productMap.get(item.id)!;
 
       if (!product) {
-        throw new CheckoutValidationError('This product is no longer available.');
+        throw new CheckoutValidationError(
+          'This product is no longer available.',
+        );
       }
 
       let variantId: string | null = null;
@@ -261,12 +276,16 @@ export async function placeOrder(input: CheckoutInput) {
 
       // Ensure the variant exists and belongs to this product.
       if (!variant || variant.productId !== product.id) {
-        throw new CheckoutValidationError('The selected product option is no longer available.');
+        throw new CheckoutValidationError(
+          'The selected product option is no longer available.',
+        );
       }
 
       // Every purchasable variant must have a color.
       if (!variant.color.trim()) {
-        throw new CheckoutValidationError('The selected product color is unavailable.');
+        throw new CheckoutValidationError(
+          'The selected product color is unavailable.',
+        );
       }
 
       // Check whether the selected variant has sizes.
@@ -274,14 +293,49 @@ export async function placeOrder(input: CheckoutInput) {
         (entry) => entry.variantId === variant.id,
       );
 
+      let variantSizeId: string | null = null;
+
       if (variantHasSizes) {
-        // Size is mandatory when the variant has available sizes.
-        if (!item.size || !sizeKeys.has(`${variant.id}:${item.size}`)) {
-          throw new CheckoutValidationError('Please select a valid available size.');
+        const selectedSizeId = item.size
+          ? sizeMap.get(`${variant.id}:${item.size}`)
+          : undefined;
+
+        if (!selectedSizeId) {
+          throw new CheckoutValidationError(
+            'Please select a valid available size.',
+          );
         }
+
+        variantSizeId = selectedSizeId;
       } else if (item.size !== null) {
         // Products without sizes must not submit a size.
-        throw new CheckoutValidationError('This product does not require a size.');
+        throw new CheckoutValidationError(
+          'This product does not require a size.',
+        );
+      }
+
+      // Match the exact product, color variant and optional size.
+      const stock = inventory.find(
+        (entry) =>
+          entry.productId === product.id &&
+          entry.variantId === variant.id &&
+          entry.variantSizeId === variantSizeId,
+      );
+
+      const itemLabel = [product.name, variant.color, item.size]
+        .filter(Boolean)
+        .join(' / ');
+
+      // Reject missing inventory or out-of-stock items.
+      if (!stock || stock.stockQuantity <= 0) {
+        throw new CheckoutValidationError(`${itemLabel} is out of stock.`);
+      }
+
+      // Reject quantities exceeding available stock.
+      if (item.quantity > stock.stockQuantity) {
+        throw new CheckoutValidationError(
+          `Only ${stock.stockQuantity} available for ${itemLabel}. Please update your cart.`,
+        );
       }
 
       variantId = variant.id;
@@ -340,28 +394,30 @@ export async function placeOrder(input: CheckoutInput) {
     const orderNumber = `LZ-${randomUUID().slice(0, 12).toUpperCase()}`;
 
     const created = await db.transaction(async (tx) => {
-      const insertedOrders = await tx.insert(orders).values({
-        id: orderId,
-        checkoutRequestId: data.checkoutRequestId,
-        orderNumber,
-        userId: user.id,
-        customerName: data.customerName,
-        email: user.email!,
-        phone: data.phone,
-        street: data.street,
-        city: data.city,
-        country: data.country,
-        total: orderTotal,
-        paymentMethod: 'COD',
-        paymentStatus: 'Pending',
-        orderStatus: 'Processing',
-      })
-      .onConflictDoNothing({
-        target: orders.checkoutRequestId,
-      })
-      .returning({id: orders.id});
+      const insertedOrders = await tx
+        .insert(orders)
+        .values({
+          id: orderId,
+          checkoutRequestId: data.checkoutRequestId,
+          orderNumber,
+          userId: user.id,
+          customerName: data.customerName,
+          email: user.email!,
+          phone: data.phone,
+          street: data.street,
+          city: data.city,
+          country: data.country,
+          total: orderTotal,
+          paymentMethod: 'COD',
+          paymentStatus: 'Pending',
+          orderStatus: 'Processing',
+        })
+        .onConflictDoNothing({
+          target: orders.checkoutRequestId,
+        })
+        .returning({ id: orders.id });
 
-      if (insertedOrders.length === 0){
+      if (insertedOrders.length === 0) {
         return false;
       }
 
@@ -378,29 +434,30 @@ export async function placeOrder(input: CheckoutInput) {
         })),
       );
 
-    return true;
+      return true;
     });
 
-    if(!created){
-      const [saveOrder] = await db.select({
-        id: orders.id,
-        orderNumber: orders.orderNumber,
-        userId: orders.userId,
-      })
-      .from(orders)
-      .where(eq(orders.checkoutRequestId, data.checkoutRequestId))
-      .limit(1);
+    if (!created) {
+      const [saveOrder] = await db
+        .select({
+          id: orders.id,
+          orderNumber: orders.orderNumber,
+          userId: orders.userId,
+        })
+        .from(orders)
+        .where(eq(orders.checkoutRequestId, data.checkoutRequestId))
+        .limit(1);
 
-      if(!saveOrder || saveOrder.userId !== user.id){
+      if (!saveOrder || saveOrder.userId !== user.id) {
         throw new Error('Checkout request conflict.');
       }
 
-      return{
+      return {
         success: true,
         message: 'Order already placed successfully.',
         orderId: saveOrder.id,
         orderNumber: saveOrder.orderNumber,
-      }
+      };
     }
 
     return {
@@ -416,8 +473,8 @@ export async function placeOrder(input: CheckoutInput) {
       success: false,
       message:
         error instanceof CheckoutValidationError
-        ? error.message
-        : 'Could not placed order. Please try again.',
+          ? error.message
+          : 'Could not placed order. Please try again.',
     };
   }
 }

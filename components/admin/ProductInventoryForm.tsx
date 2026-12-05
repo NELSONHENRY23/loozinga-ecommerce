@@ -2,7 +2,6 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 
 import { updateProductInventory } from '@/app/admin/(protected)/inventory/actions';
 
@@ -26,7 +25,6 @@ export default function ProductInventoryForm({
   productId,
   inventory,
 }: ProductInventoryFormProps) {
-    const router = useRouter();
 
 const [pending, setPending] = useState(false);
 
@@ -147,10 +145,7 @@ const [messageType, setMessageType] = useState<
         result.success ? 'success' : 'error',
       );
   
-      if (result.success) {
-        // Return to the updated inventory dashboard.
-        router.push('/admin/inventory');
-      }
+      
     } catch {
       setMessageType('error');
       setMessage('Failed to save inventory. Please try again.');

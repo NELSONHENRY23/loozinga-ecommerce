@@ -1,7 +1,7 @@
 'use client';
 
 import { ShoppingCart, Check } from 'lucide-react';
-import { useCart } from './CartProvider';
+import { useCart, getCartkey, getCartQuantityLimit } from './CartProvider';
 
 type Props = {
   product: {
@@ -25,27 +25,40 @@ export default function AddToCartButton({
 }: Props) {
   const { items, addItem, loaded } = useCart();
 
-  const isOutOfStock =
-    availableStock !== null && availableStock <= 0;
+  const productKey = getCartkey(
+    product.id,
+    product.color,
+    product.variantId,
+    product.size,
+  );
+
+  const cartQuantity = items
+    .filter(
+      (item) =>
+        getCartkey(item.id, item.color, item.variantId, item.size) ===
+        productKey,
+    )
+    .reduce((sum, item) => sum + item.quantity, 0);
+
+  const quantityLimit = getCartQuantityLimit(availableStock ?? 0);
+
+  const isOutOfStock = availableStock !== null && availableStock <= 0;
+
+  const isLimitReached = quantityLimit > 0 && cartQuantity >= quantityLimit;
 
   const canAdd =
     availableStock !== null &&
     availableStock > 0 &&
+    !isLimitReached &&
     (!requiresSize || product.size !== null);
 
-  // Check whether this exact combination is already in the cart.
-  const added = items.some(
-    (item) =>
-      item.id === product.id &&
-      item.variantId === product.variantId &&
-      item.color === product.color &&
-      item.size === product.size,
-  );
-
   function handleAdd() {
-    if (!loaded || !canAdd) return;
+    if (!loaded || !canAdd || availableStock === null) return;
 
-    addItem(product);
+    addItem({
+      ...product,
+      availableStock,
+    });
   }
 
   return (
@@ -59,9 +72,11 @@ export default function AddToCartButton({
         'Loading Cart...'
       ) : isOutOfStock ? (
         'Out of Stock'
-      ) : !canAdd ? (
+      ) : availableStock === null || (requiresSize && !product.size) ? (
         'Select a Size'
-      ) : added ? (
+      ) : isLimitReached ? (
+        'Maximum Quantity in Cart'
+      ) : cartQuantity ? (
         <>
           <Check size={20} />
           Added — Add Another

@@ -20,6 +20,7 @@ export type CartItem = {
   offer: number;
   image: string | null;
   quantity: number;
+  availableStock: number;
 };
 
 type NewCartItem = Omit<CartItem, "quantity">;
@@ -44,7 +45,14 @@ type CartContextType = {
 const CartContext = createContext<CartContextType | null>(null);
 
 const STORAGE_KEY = "loozinga-cart";
-const MAX_QUANTITY = 99;
+export const MAX_QUANTITY = 99;
+
+export function getCartQuantityLimit(availableStock: number){
+  return  Math.max(
+    0,
+    Math.min(availableStock, MAX_QUANTITY)
+  );
+}
 
 // Use the variant ID when available.
 // Fall back to color for older products without variants.
@@ -78,7 +86,6 @@ function getSavedCart(): CartItem[] {
           typeof item.id === "string" &&
           typeof item.name === "string" &&
           typeof item.color === "string" &&
-          item.color.trim().length > 0 &&
           typeof item.price === "number" &&
           Number.isFinite(item.price) &&
           item.price >= 0 &&
@@ -116,6 +123,12 @@ function getSavedCart(): CartItem[] {
           offer: item.offer as number,
           image: item.image as string | null,
           quantity: item.quantity as number,
+          availableStock: 
+            typeof item.availableStock === "number" &&
+            Number.isInteger(item.availableStock) &&
+            item.availableStock >= 0
+              ? item.availableStock
+              : 0,
         }),
       );
   } catch {
@@ -154,9 +167,13 @@ export function CartProvider({
   }, [items, loaded]);
 
   function addItem(product: NewCartItem) {
-    // Every purchasable product must have a color variant
-    if(!product.variantId || !product.color.trim()) return;
-    
+    if (!Number.isInteger(product.availableStock) || product.availableStock <= 0){
+      return;
+    }
+
+    const quantityLimit = getCartQuantityLimit(product.availableStock);
+   
+
     // Size requirements are validated against the database
     // during checkout
     setItems((previous) => {
@@ -179,10 +196,12 @@ export function CartProvider({
           productKey
             ? {
                 ...item,
-                quantity: Math.min(
-                  MAX_QUANTITY,
-                  item.quantity + 1,
-                ),
+                availableStock: product.availableStock,
+                quantity: 
+                    item.quantity >= quantityLimit
+                    ? item.quantity
+                    : item.quantity + 1,
+                
               }
             : item,
         );
@@ -225,13 +244,29 @@ export function CartProvider({
     const productKey = getCartkey(id, color, variantId, size);
 
     setItems((previous) =>
-      previous.map((item) =>
-        getCartkey(item.id, item.color, item.variantId, item.size) === productKey
-          ? {
-              ...item,
-              quantity: Math.min(quantity, MAX_QUANTITY),
-            }
-          : item,
+      previous.map((item) =>{
+        const itemKey = getCartkey(item.id, item.color, item.variantId, item.size);
+
+        if(itemKey !== productKey){
+          return item;
+        }
+
+        const quantityLimit = getCartQuantityLimit(item.availableStock);
+
+        // Prevent increases beyond the available stock
+        if(
+          quantity > item.quantity &&
+          quantity > quantityLimit
+        ){
+          return item;
+        }
+
+        return {
+          ...item,
+          quantity,
+        };
+      }
+          
       ),
     );
   }

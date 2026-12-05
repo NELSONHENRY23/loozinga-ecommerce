@@ -1,6 +1,6 @@
 'use server';
 
-import { and, inArray, eq } from 'drizzle-orm';
+import { and, inArray, eq, gte, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 
@@ -247,6 +247,7 @@ export async function placeOrder(input: CheckoutInput) {
     // Load current inventory for the products in the cart.
     const inventory = await db
       .select({
+        id: productInventory.id,
         productId: productInventory.productId,
         variantId: productInventory.variantId,
         variantSizeId: productInventory.variantSizeId,
@@ -365,6 +366,9 @@ export async function placeOrder(input: CheckoutInput) {
         size: item.size,
         quantity: item.quantity,
 
+        // Used internally for stock deduction.
+        inventoryId: stock.id,
+
         // database stores dollars, not cents
         price: (unitPriceCents / 100).toFixed(2),
 
@@ -420,6 +424,46 @@ export async function placeOrder(input: CheckoutInput) {
       if (insertedOrders.length === 0) {
         return false;
       }
+
+      // Use a consistent update order to reduce deadlock risk.
+const inventoryItems = [...calculatedItems].sort(
+  (a, b) => a.inventoryId.localeCompare(b.inventoryId),
+);
+
+// Deduct stock for each item in the order.
+for (const item of inventoryItems) {
+  const [updatedStock] = await tx
+    .update(productInventory)
+    .set({
+      stockQuantity: sql`
+        ${productInventory.stockQuantity} - ${item.quantity}
+      `,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(productInventory.id, item.inventoryId),
+        gte(productInventory.stockQuantity, item.quantity),
+      ),
+    )
+    .returning({
+      id: productInventory.id,
+    });
+
+  if (!updatedStock) {
+    const itemLabel = [
+      item.productName,
+      item.color,
+      item.size,
+    ]
+      .filter(Boolean)
+      .join(' / ');
+
+    throw new CheckoutValidationError(
+      `Not enough stock for ${itemLabel}. Please update your cart.`,
+    );
+  }
+}
 
       await tx.insert(orderItems).values(
         calculatedItems.map((item) => ({
